@@ -2,6 +2,9 @@
 
 这是一个 Safari Web Extension，能够在哔哩哔哩上批量查看、筛选、导出和批量取关当前登录用户的关注列表。
 
+## 示例
+![alt text](pic_01.png)
+
 ## 功能
 
 - 拉取当前登录用户的关注列表
@@ -21,16 +24,6 @@
 - `popup.css`：弹出页样式
 - `popup.js`：前端交互逻辑，包括筛选、导出、选中状态、批量取关等
 - `content.js`：页面脚本入口
-
-## Safari 安装方式
-
-1. 打开 Xcode
-2. 选择 File -> New -> Project
-3. 选择 Safari Extension App 模板
-4. 把本目录中的扩展文件放入生成的 Safari Extension 中
-5. 在 Xcode 中选中 Safari Web Extension App，设置签名并运行
-6. 在 Safari 中启用开发者模式，允许加载扩展
-7. 访问哔哩哔哩并登录账号后使用插件
 
 ## 注意事项
 
