@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bilibili Follow Manager</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="header">
+        <div>
+          <h1>关注管理</h1>
+          <p id="statusText">正在加载...</p>
+        </div>
+        <button id="refreshBtn" class="primary">刷新</button>
+      </header>
+
+      <div class="toolbar">
+        <input id="searchInput" type="search" placeholder="搜索用户名 / UID" />
+        <div class="actions export-actions">
+          <button id="selectAllBtn" class="secondary">全选</button>
+          <button id="bulkUnfollowBtn" class="danger">批量取关</button>
+          <select id="exportFormat" class="export-select" aria-label="导出格式">
+            <option value="json">JSON</option>
+            <option value="csv">CSV</option>
+            <option value="excel">Excel</option>
+          </select>
+          <button id="exportBtn" class="secondary">导出</button>
+        </div>
+      </div>
+
+      <div class="meta-bar">
+        <span id="cookieLabel">登录状态：检测中...</span>
+      </div>
+
+      <div id="messageBox" class="message-box hidden" aria-live="polite"></div>
+
+      <div class="list-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th class="check-column"><input id="headerCheckbox" type="checkbox" /></th>
+              <th>用户</th>
+              <th class="action-column">操作</th>
+            </tr>
+          </thead>
+          <tbody id="followList"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

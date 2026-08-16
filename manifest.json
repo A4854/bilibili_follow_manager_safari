@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "Bilibili Follow Manager",
+  "version": "1.0.0",
+  "description": "批量管理哔哩哔哩关注列表，支持筛选、导出和批量取关。",
+  "permissions": [
+    "storage",
+    "cookies",
+    "activeTab",
+    "scripting",
+    "tabs",
+    "notifications",
+    "downloads"
+  ],
+  "host_permissions": [
+    "https://*.bilibili.com/*",
+    "https://api.bilibili.com/*",
+    "https://space.bilibili.com/*",
+    "https://www.bilibili.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Bilibili Follow Manager",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.bilibili.com/*",
+        "https://space.bilibili.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
