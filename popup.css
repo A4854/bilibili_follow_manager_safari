@@ -120,6 +120,10 @@ input[type='search'] {
   flex-wrap: wrap;
 }
 
+.actions .hidden {
+  display: none;
+}
+
 .export-actions {
   align-items: center;
 }

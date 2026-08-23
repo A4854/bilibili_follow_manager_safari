@@ -1,5 +1,14 @@
 (() => {
   const extensionName = 'Bilibili Follow Manager';
+  const browserApi = typeof globalThis.chrome !== 'undefined'
+    ? globalThis.chrome
+    : (typeof globalThis.browser !== 'undefined' ? globalThis.browser : null);
+
+  if (!browserApi || !browserApi.runtime || !browserApi.runtime.onMessage) {
+    console.warn(`${extensionName} content script: browser runtime API unavailable.`);
+    return;
+  }
+
   console.log(`${extensionName} content script loaded.`);
 
   function sendResponseWithError(error, sendResponse) {

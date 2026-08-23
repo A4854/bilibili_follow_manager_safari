@@ -5,6 +5,7 @@ const downloadApi = (browserApi && browserApi.downloads)
 
 const state = {
   list: [],
+  followingList: [],
   selected: new Set(),
 };
 
@@ -18,10 +19,16 @@ const els = {
   refreshBtn: document.getElementById('refreshBtn'),
   selectAllBtn: document.getElementById('selectAllBtn'),
   bulkUnfollowBtn: document.getElementById('bulkUnfollowBtn'),
+  bulkFollowBtn: document.getElementById('bulkFollowBtn'),
+  clearImportBtn: document.getElementById('clearImportBtn'),
+  importBtn: document.getElementById('importBtn'),
+  importFileInput: document.getElementById('importFileInput'),
   exportBtn: document.getElementById('exportBtn'),
   exportFormat: document.getElementById('exportFormat'),
   headerCheckbox: document.getElementById('headerCheckbox'),
 };
+
+let importedList = null;
 
 function showMessage(message, isError = false) {
   els.messageBox.textContent = message;
@@ -48,6 +55,71 @@ function getFilteredList() {
     const text = `${item.uname || ''} ${item.mid || ''}`.toLowerCase();
     return text.includes(keyword);
   });
+}
+
+function normalizeImportedRows(rows) {
+  const source = Array.isArray(rows) ? rows : [rows];
+  const seen = new Set();
+  return source.map((item) => {
+    const uid = Number(item?.uid ?? item?.mid ?? item?.['@uid']);
+    if (!Number.isSafeInteger(uid) || uid <= 0 || seen.has(uid)) {
+      return null;
+    }
+    seen.add(uid);
+    return {
+      mid: uid,
+      uname: String(item?.uname ?? item?.name ?? '').trim() || `UID ${uid}`,
+      face: String(item?.face ?? '').trim(),
+      sign: String(item?.sign ?? '').trim(),
+    };
+  }).filter(Boolean);
+}
+
+function parseXmlRows(text) {
+  const document = new DOMParser().parseFromString(text, 'application/xml');
+  if (document.querySelector('parsererror')) {
+    throw new Error('XML 文件格式无效。');
+  }
+  const nodes = [...document.querySelectorAll('user, item, row, follower')];
+  const candidates = nodes.length ? nodes : [...document.documentElement.children];
+  return candidates.map((node) => {
+    const getValue = (name) => node.getAttribute(name) || node.querySelector(name)?.textContent || '';
+    return { uid: getValue('uid') || getValue('mid'), uname: getValue('uname') || getValue('name'), face: getValue('face'), sign: getValue('sign') };
+  });
+}
+
+async function importUsers(file) {
+  const text = await file.text();
+  let rows;
+  if (file.name.toLowerCase().endsWith('.xml') || text.trim().startsWith('<')) {
+    rows = parseXmlRows(text);
+  } else {
+    try {
+      rows = JSON.parse(text);
+    } catch (error) {
+      throw new Error('JSON 文件格式无效。');
+    }
+  }
+  const normalizedRows = normalizeImportedRows(rows);
+  if (!normalizedRows.length) {
+    throw new Error('文件中没有找到有效的 uid。');
+  }
+
+  setStatus('正在刷新当前关注列表并过滤已关注用户...');
+  const currentFollowings = await callBackground('FETCH_FOLLOWINGS');
+  state.followingList = currentFollowings.list || [];
+  const followedIds = new Set(state.followingList.map((item) => Number(item.mid)));
+  const pendingRows = normalizedRows.filter((item) => !followedIds.has(Number(item.mid)));
+  importedList = pendingRows;
+  state.list = pendingRows;
+  state.selected = new Set(pendingRows.map((item) => item.mid));
+  els.bulkFollowBtn.classList.toggle('hidden', pendingRows.length === 0);
+  els.clearImportBtn.classList.remove('hidden');
+  await renderRows();
+  setStatus(`已导入 ${normalizedRows.length} 个用户，待处理 ${pendingRows.length} 个`);
+  showMessage(pendingRows.length
+    ? `已导入 ${normalizedRows.length} 个用户，已过滤 ${normalizedRows.length - pendingRows.length} 个已关注用户，剩余用户默认全选。`
+    : '导入用户均已关注，无需执行批量关注。');
 }
 
 async function getLoginStatus() {
@@ -155,7 +227,9 @@ async function fetchFollowings() {
     setStatus('正在拉取关注列表...');
     hideMessage();
     const data = await callBackground('FETCH_FOLLOWINGS');
-    state.list = data.list || [];
+    state.followingList = data.list || [];
+    state.list = state.followingList;
+    importedList = null;
     state.selected = new Set();
     renderRows();
     setStatus(`${data.total || 0} 个关注用户已加载`);
@@ -288,6 +362,10 @@ function attachEvents() {
       return `${baseName}.json`;
     }
 
+    if (format === 'xml') {
+      return `${baseName}.xml`;
+    }
+
     return `${baseName}.csv`;
   };
 
@@ -296,14 +374,25 @@ function attachEvents() {
       return 'application/json;charset=utf-8';
     }
 
+    if (format === 'xml') {
+      return 'application/xml;charset=utf-8';
+    }
+
     return 'text/csv;charset=utf-8';
   };
+
+  const escapeXml = (value) => String(value ?? '').replace(/[<>&'\"]/g, (character) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[character]));
+  const buildXmlText = (rows) => `<?xml version="1.0" encoding="UTF-8"?>\n<users>\n${rows.map((row) => `  <user><uid>${escapeXml(row.uid)}</uid><uname>${escapeXml(row.uname)}</uname><face>${escapeXml(row.face)}</face><sign>${escapeXml(row.sign)}</sign></user>`).join('\n')}\n</users>`;
 
   const triggerDownload = (content, fileName, mimeType) => {
     try {
       const bytes = new TextEncoder().encode(content);
-      const blob = new Blob([bytes], { type: mimeType });
-      const url = URL.createObjectURL(blob);
+      let binary = '';
+      const chunkSize = 0x8000;
+      for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+      }
+      const url = `data:${mimeType};base64,${btoa(binary)}`;
 
       if (downloadApi && typeof downloadApi.download === 'function') {
         const result = downloadApi.download({
@@ -314,7 +403,6 @@ function attachEvents() {
         });
 
         if (result !== false) {
-          setTimeout(() => URL.revokeObjectURL(url), 1500);
           return;
         }
       }
@@ -334,8 +422,7 @@ function attachEvents() {
 
       setTimeout(() => {
         document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-      }, 1500);
+      }, 1000);
     } catch (error) {
       throw error;
     }
@@ -368,6 +455,12 @@ function attachEvents() {
         return;
       }
 
+      if (format === 'xml') {
+        triggerDownload(buildXmlText(exportRows), getExportFileName(format), getExportMimeType(format));
+        showMessage('已开始下载已选用户的 XML 文件。');
+        return;
+      }
+
       const csvText = buildCsvText(exportRows);
       const fileName = getExportFileName(format);
 
@@ -375,6 +468,38 @@ function attachEvents() {
       showMessage(format === 'excel' ? '已开始下载已选用户的 Excel 兼容 CSV 文件。' : '已开始下载已选用户的 CSV 文件。');
     } catch (error) {
       showMessage('导出失败：' + (error?.message || '未知错误'), true);
+    }
+  });
+
+  els.importBtn.addEventListener('click', () => els.importFileInput.click());
+  els.importFileInput.addEventListener('change', async () => {
+    const [file] = els.importFileInput.files || [];
+    if (!file) return;
+    try {
+      await importUsers(file);
+    } catch (error) {
+      showMessage(`导入失败：${error.message || '文件无法读取。'}`, true);
+    } finally {
+      els.importFileInput.value = '';
+    }
+  });
+
+  els.clearImportBtn.addEventListener('click', fetchFollowings);
+  els.bulkFollowBtn.addEventListener('click', async () => {
+    const selectedIds = Array.from(state.selected);
+    if (!selectedIds.length) {
+      showMessage('请先选择要关注的导入用户。', true);
+      return;
+    }
+    try {
+      setStatus('正在执行批量关注...');
+      const results = await callBackground('BATCH_FOLLOW', { userIds: selectedIds });
+      const successCount = results.filter((item) => item.success).length;
+      const failures = results.filter((item) => !item.success);
+      showMessage(`处理完成：成功 ${successCount}，失败 ${failures.length}。${failures.length ? `\n\n${failures.map((item) => `UID ${item.uid}: ${item.message || '关注失败'}`).join('\n')}` : ''}`, failures.length > 0);
+      setStatus(`已处理 ${results.length} 个导入用户`);
+    } catch (error) {
+      showMessage(error.message || '批量关注失败。', true);
     }
   });
 }

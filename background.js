@@ -77,6 +77,11 @@ browserApi.tabs?.query?.({ active: true, currentWindow: true }, (tabs) => {
 const NAV_API = 'https://api.bilibili.com/x/web-interface/nav';
 const FOLLOWINGS_API = 'https://api.bilibili.com/x/relation/followings';
 const MODIFY_RELATION_API = 'https://api.bilibili.com/x/relation/modify';
+const RELATION_REQUEST_INTERVAL_MS = 1000;
+
+function wait(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
 
 async function requestJson(url, options = {}) {
 
@@ -159,7 +164,7 @@ async function readActiveTabAuthInfo(tabId) {
   return results[0].result || null;
 }
 
-async function performUnfollowRequest(uid, authInfo) {
+async function performRelationRequest(uid, action, authInfo) {
   const { csrf, sessionCookie } = authInfo || {};
 
   if (!csrf || !sessionCookie) {
@@ -172,7 +177,7 @@ async function performUnfollowRequest(uid, authInfo) {
 
   const requestBody = new URLSearchParams({
     fid: String(uid),
-    act: '2',
+    act: String(action),
     csrf,
   }).toString();
 
@@ -235,7 +240,7 @@ async function performUnfollowRequest(uid, authInfo) {
       return {
         success: false,
         uid,
-        message: result.message || '取关失败。',
+        message: result.message || (action === 1 ? '关注失败。' : '取关失败。'),
         detail: result.detail || '无返回详情',
       };
     }
@@ -247,14 +252,17 @@ async function performUnfollowRequest(uid, authInfo) {
           return {
             success: false,
             uid,
-            message: payload?.message || '取关失败。',
+            message: payload?.code === -352
+              ? '请求触发 Bilibili 风控（-352），已停止本批次操作，请稍后再试。'
+              : (payload?.message || (action === 1 ? '关注失败。' : '取关失败。')),
+            stopBatch: payload?.code === -352,
             detail: result.detail,
           };
         }
         return {
           success: true,
           uid,
-          message: '已取关',
+          message: action === 1 ? '已关注' : '已取关',
           detail: result.detail,
         };
       } catch (error) {
@@ -270,14 +278,14 @@ async function performUnfollowRequest(uid, authInfo) {
     return {
       success: false,
       uid,
-      message: result.message || '取关失败。',
+      message: result.message || (action === 1 ? '关注失败。' : '取关失败。'),
       detail: result.detail || '无返回详情',
     };
   } catch (error) {
     return {
       success: false,
       uid,
-      message: error?.message || '取关失败。',
+      message: error?.message || (action === 1 ? '关注失败。' : '取关失败。'),
       detail: `fetch error=${error?.message || 'unknown'}; stack=${String(error?.stack || '').slice(0, 300)}`,
     };
   }
@@ -327,7 +335,7 @@ async function fetchFollowings() {
   };
 }
 
-async function unfollowUser(uid) {
+async function modifyRelation(uid, action) {
   const tabs = await browserApi.tabs.query({ active: true, currentWindow: true });
   const activeTab = tabs && tabs[0] ? tabs[0] : null;
 
@@ -335,7 +343,7 @@ async function unfollowUser(uid) {
     return {
       success: false,
       uid,
-      message: '请先在哔哩哔哩页面中打开该扩展，再执行取关操作。',
+      message: '请先在哔哩哔哩页面中打开该扩展，再执行关注或取关操作。',
     };
   }
 
@@ -348,14 +356,43 @@ async function unfollowUser(uid) {
     };
   }
 
-  return performUnfollowRequest(uid, { ...authInfo, tabId: activeTab.id });
+  return performRelationRequest(uid, action, { ...authInfo, tabId: activeTab.id });
+}
+
+async function unfollowUser(uid) {
+  return modifyRelation(uid, 2);
+}
+
+async function followUser(uid) {
+  return modifyRelation(uid, 1);
 }
 
 async function batchUnfollow(userIds) {
   const results = [];
-  for (const uid of userIds) {
+  for (const [index, uid] of userIds.entries()) {
+    if (index > 0) {
+      await wait(RELATION_REQUEST_INTERVAL_MS);
+    }
     const result = await unfollowUser(uid);
     results.push(result);
+    if (result.stopBatch) {
+      break;
+    }
+  }
+  return results;
+}
+
+async function batchFollow(userIds) {
+  const results = [];
+  for (const [index, uid] of userIds.entries()) {
+    if (index > 0) {
+      await wait(RELATION_REQUEST_INTERVAL_MS);
+    }
+    const result = await followUser(uid);
+    results.push(result);
+    if (result.stopBatch) {
+      break;
+    }
   }
   return results;
 }
@@ -375,6 +412,11 @@ browserApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         case 'BATCH_UNFOLLOW': {
           const data = await batchUnfollow(message.userIds || []);
+          sendResponse({ ok: true, data });
+          return;
+        }
+        case 'BATCH_FOLLOW': {
+          const data = await batchFollow(message.userIds || []);
           sendResponse({ ok: true, data });
           return;
         }
